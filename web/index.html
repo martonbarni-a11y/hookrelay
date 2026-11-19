@@ -1,0 +1,1283 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>hookrelay</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="hookrelay is a webhook delivery service written in Go: signed requests, automatic retries with exponential backoff, and a PostgreSQL-backed work queue.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<script>
+  // Decide on motion before first paint so nothing flashes. If the main
+  // script never runs, fall back to the static layout after 2.5s.
+  (function () {
+    var root = document.documentElement;
+    var still = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    root.classList.add(still ? 'still' : 'motion');
+    setTimeout(function () {
+      if (!window.__hookrelayReady) { root.classList.remove('motion'); root.classList.add('still'); }
+    }, 2500);
+  })();
+</script>
+<style>
+/* Layout: a single 980px column like a product page. Full-bleed bands alternate
+   black and graphite, with one pinned scroll scene ("How it works") in the middle.
+   Single dark theme on purpose: the page is a stage for light that moves. */
+:root {
+  color-scheme: dark;
+  --ink: #000000;
+  --ink-raised: #0b0c0e;
+  --glow: #0d1a22;
+  --tile: #141518;
+  --tile-hi: #1c1d21;
+  --line: rgba(255, 255, 255, 0.09);
+  --line-strong: rgba(255, 255, 255, 0.16);
+  --fg: #f5f5f7;
+  --fg-2: #a1a1a6;
+  --fg-3: #56565c;
+  --on-btn: #ffffff;
+  --btn: #0a84ff;
+  --btn-hover: #2b95ff;
+  --link: #2997ff;
+
+  /* Delivery states: in flight, delivered, retrying, failed. */
+  --signal: #5ac8fa;
+  --ok: #34d17a;
+  --retry: #ffb340;
+  --fail: #ff5f57;
+  --signal-bg: rgba(90, 200, 250, 0.14);
+  --ok-bg: rgba(52, 209, 122, 0.14);
+  --retry-bg: rgba(255, 179, 64, 0.16);
+  --fail-bg: rgba(255, 95, 87, 0.16);
+  --idle-bg: rgba(255, 255, 255, 0.06);
+
+  /* Code colours */
+  --code-k: #ff7ab2;
+  --code-s: #9ee493;
+  --code-n: #d9c97c;
+  --code-c: #6c7986;
+  --code-f: #67b7f7;
+
+  --display: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+  --text: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --ease: cubic-bezier(0.4, 0, 0.6, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --nav-h: 48px;
+  --col: 980px;
+  --gutter-l: max(22px, env(safe-area-inset-left, 0px));
+  --gutter-r: max(22px, env(safe-area-inset-right, 0px));
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: var(--nav-h); }
+html.still { scroll-behavior: auto; }
+body {
+  margin: 0;
+  background: var(--ink);
+  color: var(--fg);
+  font-family: var(--text);
+  font-size: 17px;
+  line-height: 1.47;
+  letter-spacing: -0.022em;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
+}
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  height: env(safe-area-inset-top, 0px);
+  z-index: 10;
+  background: var(--ink);
+}
+a { color: var(--link); }
+a:focus-visible, button:focus-visible { outline: 2px solid var(--signal); outline-offset: 3px; border-radius: 8px; }
+h1, h2, h3 { text-wrap: balance; margin: 0; }
+p { margin: 0; }
+
+.wrap {
+  max-width: calc(var(--col) + 44px);
+  margin: 0 auto;
+  padding-left: var(--gutter-l);
+  padding-right: var(--gutter-r);
+}
+
+/* ---------- Nav ---------- */
+.nav {
+  position: sticky;
+  top: env(safe-area-inset-top, 0px);
+  z-index: 9;
+  height: var(--nav-h);
+  background: rgba(0, 0, 0, 0.72);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
+  border-bottom: 1px solid transparent;
+  transition: border-color 0.3s var(--ease);
+}
+.nav.scrolled { border-bottom-color: var(--line); }
+.nav-in { height: 100%; display: flex; align-items: center; gap: 28px; }
+.brand {
+  display: inline-flex; align-items: center; gap: 8px;
+  color: var(--fg); text-decoration: none;
+  font-weight: 600; font-size: 17px; letter-spacing: -0.02em;
+}
+.brand svg { width: 22px; height: 22px; }
+.nav-links { display: flex; gap: 26px; margin-left: auto; }
+.nav-links a {
+  font-size: 12px; letter-spacing: -0.01em;
+  color: var(--fg-2); text-decoration: none;
+  transition: color 0.24s var(--ease);
+}
+.nav-links a:hover { color: var(--fg); }
+
+/* ---------- Buttons ---------- */
+.pill {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 44px; padding: 11px 22px;
+  border-radius: 980px; border: 1px solid transparent;
+  background: var(--btn); color: var(--on-btn);
+  font: 400 17px/1.2 var(--text); letter-spacing: -0.02em;
+  text-decoration: none; cursor: pointer;
+  transition: background-color 0.24s var(--ease), transform 0.24s var(--ease), border-color 0.24s var(--ease);
+}
+.pill:hover { background: var(--btn-hover); }
+.pill:active { transform: scale(0.97); }
+.pill-ghost { background: transparent; color: var(--link); border-color: var(--link); }
+.pill-ghost:hover { background: rgba(41, 151, 255, 0.1); }
+.pill-sm { min-height: 28px; padding: 4px 14px; font-size: 12px; }
+.textlink { color: var(--link); text-decoration: none; font-size: 19px; }
+.textlink:hover { text-decoration: underline; }
+.textlink::after { content: " \203A"; }
+
+/* ---------- Motion primitives ---------- */
+@keyframes rise {
+  from { opacity: 0; transform: translateY(30px); filter: blur(8px); }
+  to   { opacity: 1; transform: none; filter: none; }
+}
+.motion .load { animation: rise 1.1s var(--ease-out) both; animation-delay: calc(var(--d, 0) * 130ms + 80ms); }
+.motion .reveal {
+  opacity: 0;
+  transform: translateY(44px);
+  transition: opacity 1s var(--ease-out), transform 1.2s var(--ease-out);
+  transition-delay: calc(var(--d, 0) * 90ms);
+}
+.motion .reveal.in { opacity: 1; transform: none; }
+
+/* ---------- Hero ---------- */
+.hero { padding-block: clamp(56px, 9vw, 112px) 0; text-align: center; }
+.eyebrow {
+  color: var(--retry);
+  font-size: clamp(17px, 1.8vw, 21px); font-weight: 600; letter-spacing: -0.01em;
+}
+.hero h1 {
+  margin-top: 14px;
+  font-family: var(--display);
+  font-size: clamp(52px, 10.4vw, 120px);
+  font-weight: 700;
+  line-height: 1.02;
+  letter-spacing: -0.045em;
+}
+.hero h1 .line { display: block; }
+.grad {
+  background: linear-gradient(92deg, var(--signal) 8%, var(--ok) 92%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  padding-bottom: 0.06em;
+}
+.hero-sub {
+  max-width: 30ch; margin: 26px auto 0;
+  color: var(--fg-2);
+  font-size: clamp(19px, 2.3vw, 26px); line-height: 1.32; letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+.hero-sub strong { color: var(--fg); font-weight: 600; }
+.cta-row { display: flex; flex-wrap: wrap; gap: 14px 18px; justify-content: center; margin-top: 34px; }
+
+.stage {
+  max-width: 1120px;
+  margin: clamp(48px, 7vw, 88px) auto 0;
+  padding-left: var(--gutter-l);
+  padding-right: var(--gutter-r);
+}
+.stage-frame {
+  position: relative;
+  transform-origin: 50% 0;
+  border-radius: clamp(20px, 3vw, 32px);
+  border: 1px solid var(--line);
+  background:
+    radial-gradient(90% 70% at 50% 0%, var(--glow) 0%, transparent 70%),
+    var(--ink-raised);
+  overflow: hidden;
+}
+.stage svg { display: block; width: 100%; height: auto; }
+.flow-line { fill: none; stroke: var(--line-strong); stroke-width: 2; }
+.flow-line.dash { stroke-dasharray: 3 7; }
+.node-box { fill: var(--tile); stroke: var(--line-strong); stroke-width: 1.5; }
+.node-title { fill: var(--fg); font: 600 22px var(--text); letter-spacing: -0.02em; }
+.node-sub { fill: var(--fg-2); font: 400 15px var(--mono); }
+.relay-core { fill: var(--tile-hi); stroke: var(--signal); stroke-width: 2; }
+.relay-ring { fill: none; stroke: var(--signal); stroke-width: 2; opacity: 0; transform-box: fill-box; transform-origin: center; }
+.relay-ring.hit { animation: ring 0.9s var(--ease-out); }
+@keyframes ring { from { opacity: 0.9; transform: scale(1); } to { opacity: 0; transform: scale(1.7); } }
+.relay-label { fill: var(--fg); font: 700 20px var(--text); letter-spacing: -0.02em; }
+.evt-label { fill: var(--signal); font: 500 16px var(--mono); }
+.packet { filter: url(#glow); }
+.packet.sig { fill: var(--signal); }
+.packet.retry { fill: var(--retry); }
+.chip rect { fill: var(--idle-bg); transition: fill 0.3s var(--ease); }
+.chip text { fill: var(--fg-2); font: 500 14px var(--mono); transition: fill 0.3s var(--ease); }
+.chip[data-state="ok"] rect { fill: var(--ok-bg); }
+.chip[data-state="ok"] text { fill: var(--ok); }
+.chip[data-state="fail"] rect { fill: var(--fail-bg); }
+.chip[data-state="fail"] text { fill: var(--fail); }
+.chip[data-state="retry"] rect { fill: var(--retry-bg); }
+.chip[data-state="retry"] text { fill: var(--retry); }
+.ep-dot { fill: var(--fg-3); transition: fill 0.3s var(--ease); }
+.ep[data-state="ok"] .ep-dot { fill: var(--ok); }
+.ep[data-state="fail"] .ep-dot { fill: var(--fail); }
+.ep[data-state="retry"] .ep-dot { fill: var(--retry); }
+
+.stage-log {
+  display: grid; gap: 4px;
+  padding: 16px clamp(16px, 3vw, 28px) 18px;
+  border-top: 1px solid var(--line);
+  font: 400 13px/1.5 var(--mono); letter-spacing: 0;
+  color: var(--fg-2);
+  min-height: calc(4 * 1.5em + 34px);
+}
+.stage-log div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; animation: logline 0.5s var(--ease-out) both; }
+@keyframes logline { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.stage-log .t { color: var(--fg-3); }
+.stage-log .ok { color: var(--ok); }
+.stage-log .fail { color: var(--fail); }
+.stage-log .retry { color: var(--retry); }
+.stage-log .id { color: var(--signal); }
+
+/* ---------- Statement (scroll-scrubbed words) ---------- */
+.statement { padding-block: clamp(120px, 18vw, 220px); }
+.scrub {
+  font-family: var(--display);
+  font-size: clamp(30px, 4.6vw, 56px);
+  font-weight: 600;
+  line-height: 1.14;
+  letter-spacing: -0.028em;
+  max-width: 22ch;
+  text-wrap: pretty;
+}
+.motion .scrub .w { color: var(--fg-3); transition: color 0.35s var(--ease); }
+.motion .scrub .w.on { color: var(--fg); }
+.scrub .w.hl.on { color: var(--signal); }
+
+/* ---------- Section heads ---------- */
+.section-head { display: grid; gap: 14px; margin-bottom: clamp(40px, 6vw, 72px); }
+.kicker { color: var(--fg-2); font-size: 21px; font-weight: 600; letter-spacing: -0.01em; }
+.big {
+  font-family: var(--display);
+  font-size: clamp(40px, 6.4vw, 80px);
+  font-weight: 700;
+  line-height: 1.04;
+  letter-spacing: -0.04em;
+}
+.lede { color: var(--fg-2); font-size: clamp(19px, 2vw, 24px); line-height: 1.38; max-width: 40ch; letter-spacing: -0.015em; }
+.lede strong { color: var(--fg); font-weight: 600; }
+
+/* ---------- How it works (pinned scene) ---------- */
+.how { padding-block: clamp(80px, 10vw, 140px) 0; background: var(--ink-raised); }
+.how-sticky {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  gap: clamp(32px, 5vw, 72px);
+  align-items: center;
+  padding-block: 40px;
+}
+.motion .how-track { height: calc(5 * 75vh + 100vh); }
+.motion .how-sticky {
+  position: sticky;
+  top: calc(env(safe-area-inset-top, 0px) + var(--nav-h));
+  height: calc(100vh - var(--nav-h));
+  height: calc(100svh - var(--nav-h));
+  align-content: center;
+}
+.how-progress {
+  grid-column: 1 / -1;
+  height: 3px; border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+.how-progress span { display: block; height: 100%; width: 100%; background: linear-gradient(90deg, var(--signal), var(--ok)); transform-origin: 0 50%; transform: scaleX(0); }
+.still .how-progress { display: none; }
+.how-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 30px; }
+.step { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 16px; transition: opacity 0.5s var(--ease); }
+.motion .step { opacity: 0.26; }
+.motion .step.is-active { opacity: 1; }
+.step-n {
+  width: 34px; height: 34px; border-radius: 50%;
+  display: grid; place-items: center;
+  border: 1px solid var(--line-strong);
+  font: 600 15px var(--text); color: var(--fg-2);
+  transition: background-color 0.4s var(--ease), color 0.4s var(--ease), border-color 0.4s var(--ease);
+}
+.step.is-active .step-n { background: var(--fg); color: var(--ink); border-color: var(--fg); }
+.step h3 { font-size: 24px; font-weight: 600; letter-spacing: -0.025em; line-height: 1.2; margin-bottom: 6px; }
+.step p { color: var(--fg-2); font-size: 17px; line-height: 1.47; }
+.step code { font-family: var(--mono); font-size: 0.86em; color: var(--fg); }
+
+.how-visual { position: relative; display: grid; gap: 20px; }
+.motion .how-visual { display: block; min-height: 420px; }
+.panel {
+  margin: 0;
+  background: var(--tile);
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  overflow: hidden;
+  box-shadow: 0 30px 80px -30px rgba(0, 0, 0, 0.9);
+}
+.motion .how-visual .panel {
+  position: absolute; inset: 0 0 auto 0;
+  opacity: 0;
+  transform: translateY(28px) scale(0.97);
+  transition: opacity 0.55s var(--ease), transform 0.9s var(--ease-out);
+  pointer-events: none;
+}
+.motion .how-visual .panel.is-active { opacity: 1; transform: none; pointer-events: auto; }
+.codecard pre { padding-top: 48px; }
+.panel-bar {
+  display: flex; align-items: center; gap: 8px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  font: 500 12px var(--text); color: var(--fg-2); letter-spacing: 0;
+}
+.panel-bar i { width: 10px; height: 10px; border-radius: 50%; background: var(--fg-3); opacity: 0.6; }
+.panel-bar span { margin-left: 8px; }
+.panel pre {
+  margin: 0; padding: 20px 22px 24px;
+  overflow-x: auto;
+  font: 400 13.5px/1.62 var(--mono); letter-spacing: 0;
+  color: var(--fg);
+}
+.k { color: var(--code-k); } .s { color: var(--code-s); } .n { color: var(--code-n); }
+.c { color: var(--code-c); } .f { color: var(--code-f); } .dim { color: var(--fg-2); }
+.okc { color: var(--ok); } .failc { color: var(--fail); } .retryc { color: var(--retry); }
+
+.qtable { width: 100%; border-collapse: collapse; font: 400 13.5px var(--mono); letter-spacing: 0; }
+.qtable th, .qtable td { text-align: left; padding: 12px 18px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.qtable th { color: var(--fg-2); font-weight: 500; font-family: var(--text); font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; }
+.qtable tr:last-child td { border-bottom: 0; }
+.table-scroll { overflow-x: auto; }
+.tag { display: inline-block; padding: 2px 10px; border-radius: 99px; font-size: 12px; background: var(--idle-bg); color: var(--fg-2); }
+.tag.ok { background: var(--ok-bg); color: var(--ok); }
+.tag.fail { background: var(--fail-bg); color: var(--fail); }
+.tag.retry { background: var(--retry-bg); color: var(--retry); }
+.tag.sig { background: var(--signal-bg); color: var(--signal); }
+.panel-note { padding: 14px 18px 18px; color: var(--fg-2); font-size: 14px; line-height: 1.45; border-top: 1px solid var(--line); }
+
+.timeline { list-style: none; margin: 0; padding: 18px 22px 22px; display: grid; gap: 14px; font: 400 14px var(--mono); letter-spacing: 0; }
+.timeline li { display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; gap: 12px; align-items: center; }
+.timeline .when { color: var(--fg-2); }
+
+/* ---------- Retries chart ---------- */
+.retries { padding-block: clamp(120px, 14vw, 180px); }
+.chart {
+  position: relative;
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 12px;
+}
+.chart-y { position: relative; height: 340px; font: 400 12px var(--mono); color: var(--fg-2); letter-spacing: 0; }
+.chart-y span { position: absolute; right: 0; transform: translateY(50%); }
+.chart-plot { position: relative; height: 340px; border-bottom: 1px solid var(--line-strong); }
+.chart-grid { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--line); }
+.bars { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: clamp(6px, 1.4vw, 16px); align-items: end; }
+.bar { position: relative; height: calc(var(--h) / 9 * 100%); transform-origin: 50% 100%; }
+.bar-jit { position: absolute; left: 0; right: 0; top: 0; height: calc(100% / (var(--h))); border-radius: 8px 8px 0 0; background: repeating-linear-gradient(135deg, var(--retry-bg) 0 6px, transparent 6px 11px); border: 1px solid var(--retry); border-bottom: 0; }
+.bar-fix { position: absolute; left: 0; right: 0; bottom: 0; top: calc(100% / (var(--h))); background: linear-gradient(180deg, var(--retry), rgba(255, 179, 64, 0.35)); }
+.bar:first-child .bar-fix { display: none; }
+.bar-val { position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); white-space: nowrap; font: 500 12px var(--mono); color: var(--fg); letter-spacing: 0; }
+.motion .bars .bar { transform: scaleY(0.02); transition: transform 1.1s var(--ease-out); transition-delay: calc(var(--i) * 80ms); }
+.motion .bars.in .bar { transform: none; }
+.motion .bar-val { opacity: 0; transition: opacity 0.6s var(--ease) calc(var(--i) * 80ms + 600ms); }
+.motion .bars.in .bar-val { opacity: 1; }
+.chart-x { grid-column: 2; display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: clamp(6px, 1.4vw, 16px); font: 400 12px var(--mono); color: var(--fg-2); text-align: center; letter-spacing: 0; }
+.chart-caption { grid-column: 2; display: flex; flex-wrap: wrap; gap: 10px 24px; justify-content: space-between; color: var(--fg-2); font-size: 14px; margin-top: 6px; }
+.legend { display: flex; flex-wrap: wrap; gap: 18px; }
+.legend i { display: inline-block; width: 14px; height: 14px; border-radius: 4px; vertical-align: -2px; margin-right: 8px; }
+.legend .lf { background: var(--retry); }
+.legend .lj { background: repeating-linear-gradient(135deg, var(--retry-bg) 0 4px, transparent 4px 7px); border: 1px solid var(--retry); }
+.end-note { margin-top: 36px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; color: var(--fg-2); font-size: 17px; }
+
+/* ---------- Bento ---------- */
+.features { padding-block: clamp(100px, 12vw, 160px); background: var(--ink-raised); }
+.bento { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.tile {
+  position: relative; overflow: hidden;
+  min-width: 0;
+  display: flex; flex-direction: column; gap: 12px;
+  padding: clamp(28px, 3.4vw, 40px);
+  border-radius: 28px;
+  background: var(--tile);
+  transition: transform 0.5s var(--ease-out), background-color 0.4s var(--ease);
+}
+.tile:hover { transform: translateY(-4px); background: var(--tile-hi); }
+.tile.wide { grid-column: span 2; }
+.tile h3 { font-size: clamp(24px, 2.6vw, 32px); font-weight: 700; letter-spacing: -0.03em; line-height: 1.1; }
+.tile p { color: var(--fg-2); font-size: 17px; max-width: 46ch; }
+.tile p strong { color: var(--fg); font-weight: 600; }
+.tile-art { margin-top: auto; padding-top: 18px; }
+.mono-block { font: 400 13px/1.7 var(--mono); color: var(--fg-2); letter-spacing: 0; white-space: pre; overflow-x: auto; }
+.huge { font-family: var(--display); font-size: clamp(96px, 12vw, 148px); font-weight: 800; line-height: 0.9; letter-spacing: -0.06em; }
+
+.queue { display: grid; gap: 8px; font: 400 13px var(--mono); letter-spacing: 0; }
+.qrow {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px;
+  padding: 10px 14px; border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--line);
+  transition: background-color 0.4s var(--ease), border-color 0.4s var(--ease);
+}
+.qrow .qid { color: var(--fg-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qrow[data-w] { border-color: var(--signal); background: var(--signal-bg); }
+.qrow[data-done] { border-color: var(--line); background: var(--ok-bg); }
+
+.lease { display: flex; align-items: center; gap: 18px; }
+.lease svg { width: 92px; height: 92px; transform: rotate(-90deg); }
+.lease .track { fill: none; stroke: var(--line-strong); stroke-width: 7; }
+.lease .arc { fill: none; stroke: var(--signal); stroke-width: 7; stroke-linecap: round; stroke-dasharray: 239; stroke-dashoffset: 0; }
+.motion .lease .arc { animation: lease 6s linear infinite; }
+@keyframes lease { from { stroke-dashoffset: 0; } 85% { stroke-dashoffset: 239; stroke: var(--retry); } to { stroke-dashoffset: 239; stroke: var(--retry); } }
+.lease-text { font: 400 13px/1.6 var(--mono); color: var(--fg-2); letter-spacing: 0; }
+
+.suite { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 24px; font: 400 13px/1.6 var(--mono); color: var(--fg-2); letter-spacing: 0; }
+.suite span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.suite span::before { content: "\2713  "; color: var(--ok); }
+
+/* ---------- Numbers ---------- */
+.numbers { padding-block: clamp(100px, 12vw, 160px); }
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 32px; }
+.stat { display: grid; gap: 8px; align-content: start; border-top: 1px solid var(--line-strong); padding-top: 22px; }
+.stat b {
+  font-family: var(--display);
+  font-size: clamp(48px, 6vw, 72px); font-weight: 700; line-height: 1; letter-spacing: -0.045em;
+  font-variant-numeric: tabular-nums;
+}
+.stat b small { font-size: 0.45em; letter-spacing: -0.02em; margin-left: 4px; color: var(--fg-2); font-weight: 600; }
+.stat span { color: var(--fg-2); font-size: 15px; line-height: 1.4; }
+
+/* ---------- API ---------- */
+.api { padding-block: clamp(100px, 12vw, 160px); background: var(--ink-raised); }
+.tabs { display: inline-flex; gap: 4px; padding: 4px; border-radius: 99px; background: var(--tile); margin-bottom: 20px; flex-wrap: wrap; }
+.tab {
+  border: 0; cursor: pointer;
+  padding: 8px 18px; border-radius: 99px;
+  background: transparent; color: var(--fg-2);
+  font: 500 14px var(--text); letter-spacing: -0.01em;
+  transition: background-color 0.3s var(--ease), color 0.3s var(--ease);
+}
+.tab[aria-selected="true"] { background: var(--fg); color: var(--ink); }
+.codecard { position: relative; }
+.copy {
+  position: absolute; top: 8px; right: 10px;
+  border: 1px solid var(--line-strong); background: var(--tile-hi); color: var(--fg-2);
+  border-radius: 99px; padding: 4px 12px; cursor: pointer;
+  font: 500 12px var(--text);
+  transition: color 0.2s var(--ease), border-color 0.2s var(--ease);
+}
+.copy:hover { color: var(--fg); border-color: var(--fg-2); }
+.routes { margin-top: 48px; width: 100%; border-collapse: collapse; font-size: 15px; }
+.routes td { padding: 14px 12px 14px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.routes td:first-child { width: 1%; white-space: nowrap; font: 500 13px var(--mono); letter-spacing: 0; }
+.routes td:nth-child(2) { white-space: nowrap; font: 400 14px var(--mono); letter-spacing: 0; }
+.routes td:last-child { color: var(--fg-2); }
+.m-get { color: var(--signal); } .m-post { color: var(--ok); } .m-del { color: var(--fail); }
+
+/* ---------- CTA ---------- */
+.cta { padding-block: clamp(120px, 16vw, 200px); text-align: center; }
+.cta .big { max-width: 14ch; margin: 0 auto; }
+.cmd {
+  display: inline-flex; align-items: center; gap: 16px;
+  margin-top: 36px; padding: 14px 14px 14px 24px;
+  border-radius: 99px; background: var(--tile); border: 1px solid var(--line);
+  font: 500 17px var(--mono); letter-spacing: 0;
+  max-width: 100%;
+}
+.cmd code { white-space: nowrap; overflow-x: auto; }
+.cmd .dollar { color: var(--fg-3); }
+.cmd .copy { position: static; }
+.cta .lede { margin: 22px auto 0; text-wrap: balance; }
+
+footer { border-top: 1px solid var(--line); padding-block: 28px 40px; color: var(--fg-3); font-size: 12px; }
+footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between; }
+footer a { color: var(--fg-2); text-decoration: none; }
+footer a:hover { text-decoration: underline; }
+
+/* ---------- Responsive ---------- */
+@media (max-width: 900px) {
+  .bento { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tile.wide { grid-column: span 1; }
+  .bento .tile:last-child { grid-column: 1 / -1; }
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 820px) {
+  .how-sticky { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .how-visual { order: -1; }
+  .how-progress { order: -2; }
+  .motion .how-visual { min-height: 330px; }
+  .motion .how-steps { position: relative; min-height: 170px; }
+  .motion .how-steps .step { position: absolute; inset: 0 0 auto 0; opacity: 0; }
+  .motion .how-steps .step.is-active { opacity: 1; }
+  .panel pre { font-size: 12px; padding: 16px; }
+}
+@media (max-width: 640px) {
+  .nav-links { display: none; }
+  .nav .pill-sm { margin-left: auto; }
+  .bento { grid-template-columns: minmax(0, 1fr); }
+  .bento .tile:last-child { grid-column: auto; }
+  .suite { grid-template-columns: minmax(0, 1fr); }
+  .chart { grid-template-columns: 44px minmax(0, 1fr); gap: 8px; }
+  .chart-y, .chart-plot { height: 260px; }
+  .bar-val { font-size: 10px; writing-mode: vertical-rl; transform: translateX(-50%) rotate(180deg); }
+  .chart-x { font-size: 11px; }
+  .node-sub, .evt-label { display: none; }
+  .stage-log { font-size: 11.5px; }
+  .routes td:nth-child(2) { white-space: normal; word-break: break-all; }
+}
+@media (max-width: 420px) {
+  .stats { grid-template-columns: minmax(0, 1fr); }
+}
+</style>
+</head>
+<body>
+
+<nav class="nav" id="nav" aria-label="Main">
+  <div class="wrap nav-in">
+    <a class="brand" href="#top" aria-label="hookrelay home">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="5" cy="12" r="2.6" fill="#5ac8fa"/>
+        <path d="M7.6 12H12M12 12l6-6M12 12h6.4M12 12l6 6" stroke="#f5f5f7" stroke-width="1.8" stroke-linecap="round" fill="none"/>
+        <circle cx="19.5" cy="5" r="1.9" fill="#34d17a"/>
+        <circle cx="20.4" cy="12" r="1.9" fill="#34d17a"/>
+        <circle cx="19.5" cy="19" r="1.9" fill="#ffb340"/>
+      </svg>
+      hookrelay
+    </a>
+    <div class="nav-links">
+      <a href="#how">How it works</a>
+      <a href="#retries">Retries</a>
+      <a href="#features">Engineering</a>
+      <a href="#api">API</a>
+      <a href="dashboard.html">Dashboard</a>
+    </div>
+    <a class="pill pill-sm" data-github href="https://github.com/martonbarni-a11y/hookrelay">GitHub</a>
+  </div>
+</nav>
+
+<main id="top">
+
+  <!-- ===== Hero ===== -->
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="wrap">
+      <p class="eyebrow load" style="--d:0">Webhook delivery in Go</p>
+      <h1 id="hero-title">
+        <span class="line load" style="--d:1">Every event.</span>
+        <span class="line load grad" style="--d:2">Delivered.</span>
+      </h1>
+      <p class="hero-sub load" style="--d:3">Signed, retried, and tracked until it lands. <strong>One API call</strong> reaches every subscriber.</p>
+      <div class="cta-row load" style="--d:4">
+        <a class="pill" href="#how">See how it works</a>
+        <a class="pill pill-ghost" href="dashboard.html">Open the dashboard</a>
+      </div>
+    </div>
+
+    <div class="stage load" style="--d:5" id="stage">
+      <div class="stage-frame">
+        <svg id="flow" viewBox="0 0 1000 440" role="img" aria-label="Animated diagram: an event travels from your app to hookrelay, which delivers it to four endpoints. One endpoint fails, hookrelay retries it, and it succeeds.">
+          <defs>
+            <filter id="glow" x="-200%" y="-200%" width="500%" height="500%">
+              <feGaussianBlur stdDeviation="4" result="b"/>
+              <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+            </filter>
+            <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+              <circle cx="1" cy="1" r="1" fill="rgba(255,255,255,0.06)"/>
+            </pattern>
+          </defs>
+          <rect width="1000" height="440" fill="url(#dots)"/>
+
+          <!-- wires -->
+          <path id="p-in" class="flow-line" d="M200 220 H392"/>
+          <path class="flow-line dash p-out" d="M508 220 C 640 220, 620 70, 742 70"/>
+          <path class="flow-line dash p-out" d="M508 220 C 640 220, 620 170, 742 170"/>
+          <path class="flow-line dash p-out" d="M508 220 C 640 220, 620 270, 742 270"/>
+          <path class="flow-line dash p-out" d="M508 220 C 640 220, 620 370, 742 370"/>
+
+          <!-- producer -->
+          <g>
+            <rect class="node-box" x="34" y="168" width="166" height="104" rx="18"/>
+            <text class="node-title" x="56" y="210">Your app</text>
+            <text class="node-sub" x="56" y="240">POST /v1/events</text>
+          </g>
+          <text id="evt-label" class="evt-label" x="296" y="198" text-anchor="middle">order.paid</text>
+
+          <!-- relay -->
+          <g>
+            <rect class="relay-ring" id="ring" x="392" y="162" width="116" height="116" rx="30"/>
+            <rect class="relay-core" x="392" y="162" width="116" height="116" rx="30"/>
+            <text class="relay-label" x="450" y="214" text-anchor="middle">hook</text>
+            <text class="relay-label" x="450" y="240" text-anchor="middle">relay</text>
+          </g>
+
+          <!-- endpoints -->
+          <g class="ep" data-state="idle">
+            <rect class="node-box" x="742" y="38" width="226" height="64" rx="16"/>
+            <circle class="ep-dot" cx="764" cy="70" r="5"/>
+            <text class="node-sub" x="778" y="64" style="fill:var(--fg)">billing.acme.dev</text>
+            <g class="chip" data-state="idle"><rect x="776" y="72" width="120" height="22" rx="11"/><text x="788" y="88">waiting</text></g>
+          </g>
+          <g class="ep" data-state="idle">
+            <rect class="node-box" x="742" y="138" width="226" height="64" rx="16"/>
+            <circle class="ep-dot" cx="764" cy="170" r="5"/>
+            <text class="node-sub" x="778" y="164" style="fill:var(--fg)">slack.bridge.local</text>
+            <g class="chip" data-state="idle"><rect x="776" y="172" width="120" height="22" rx="11"/><text x="788" y="188">waiting</text></g>
+          </g>
+          <g class="ep" data-state="idle">
+            <rect class="node-box" x="742" y="238" width="226" height="64" rx="16"/>
+            <circle class="ep-dot" cx="764" cy="270" r="5"/>
+            <text class="node-sub" x="778" y="264" style="fill:var(--fg)">crm.northwind.io</text>
+            <g class="chip" data-state="idle"><rect x="776" y="272" width="120" height="22" rx="11"/><text x="788" y="288">waiting</text></g>
+          </g>
+          <g class="ep" data-state="idle">
+            <rect class="node-box" x="742" y="338" width="226" height="64" rx="16"/>
+            <circle class="ep-dot" cx="764" cy="370" r="5"/>
+            <text class="node-sub" x="778" y="364" style="fill:var(--fg)">stats.example.org</text>
+            <g class="chip" data-state="idle"><rect x="776" y="372" width="120" height="22" rx="11"/><text x="788" y="388">waiting</text></g>
+          </g>
+          <g id="packets"></g>
+        </svg>
+        <div class="stage-log" id="log" aria-live="off">
+          <div><span class="t">12:04:31</span>  <span class="id">evt_9c2e41f0…</span>  order.paid → 3 deliveries queued</div>
+          <div><span class="t">12:04:32</span>  crm.northwind.io  <span class="fail">503</span>  attempt 1, <span class="retry">retry in ~5s</span></div>
+          <div><span class="t">12:04:37</span>  crm.northwind.io  <span class="ok">200 OK</span>  attempt 2, delivered</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== Statement ===== -->
+  <section class="statement" aria-label="What hookrelay does">
+    <div class="wrap">
+      <p class="scrub" id="scrub">Your app fires one event. hookrelay stores it, fans it out to every subscriber, signs each request, and keeps retrying with exponential backoff until the endpoint answers. Nothing is fire-and-forget.</p>
+    </div>
+  </section>
+
+  <!-- ===== How it works ===== -->
+  <section class="how" id="how" aria-labelledby="how-title">
+    <div class="wrap section-head">
+      <p class="kicker reveal">How it works</p>
+      <h2 class="big reveal" style="--d:1" id="how-title">From one request<br>to every endpoint.</h2>
+    </div>
+    <div class="how-track" id="how-track">
+      <div class="wrap how-sticky">
+        <div class="how-progress" aria-hidden="true"><span id="how-bar"></span></div>
+        <ol class="how-steps" id="how-steps">
+          <li class="step is-active"><span class="step-n">1</span><div><h3>Publish</h3><p>Your app makes one API call. hookrelay stores the event and answers <code>202 Accepted</code> right away, so a slow subscriber never slows your app down.</p></div></li>
+          <li class="step"><span class="step-n">2</span><div><h3>Fan out</h3><p>In the same transaction it creates one delivery for every endpoint subscribed to that event type. Either all of them are queued or none are.</p></div></li>
+          <li class="step"><span class="step-n">3</span><div><h3>Claim</h3><p>Workers pull due deliveries with <code>FOR UPDATE SKIP LOCKED</code>. Run one instance or ten: each delivery goes to exactly one worker, and no one waits on a lock.</p></div></li>
+          <li class="step"><span class="step-n">4</span><div><h3>Sign and send</h3><p>Every request carries an HMAC-SHA256 signature over its timestamp and body, so receivers can reject anything forged, altered or replayed.</p></div></li>
+          <li class="step"><span class="step-n">5</span><div><h3>Retry or finish</h3><p>A 2xx response marks it delivered. Anything else schedules another try with exponential backoff, up to 10 attempts.</p></div></li>
+        </ol>
+
+        <div class="how-visual" id="how-visual">
+          <figure class="panel is-active">
+            <div class="panel-bar"><i></i><i></i><i></i><span>Terminal</span></div>
+<pre><span class="dim">$</span> curl -X POST localhost:8080/v1/events \
+    -H <span class="s">"Authorization: Bearer $HOOKRELAY_API_KEY"</span> \
+    -d <span class="s">'{"type":"order.paid","payload":{"order_id":1042}}'</span>
+
+<span class="okc">HTTP/1.1 202 Accepted</span>
+{
+  <span class="f">"id"</span>: <span class="s">"evt_9c2e41f07a3b5d18e6c0f2a4"</span>,
+  <span class="f">"type"</span>: <span class="s">"order.paid"</span>,
+  <span class="f">"deliveries"</span>: [ <span class="c">/* 3 pending */</span> ]
+}</pre>
+          </figure>
+
+          <figure class="panel">
+            <div class="panel-bar"><i></i><i></i><i></i><span>PostgreSQL · deliveries</span></div>
+            <div class="table-scroll">
+              <table class="qtable">
+                <thead><tr><th>id</th><th>endpoint</th><th>status</th><th>attempts</th></tr></thead>
+                <tbody>
+                  <tr><td>dlv_41a7…</td><td>billing.acme.dev</td><td><span class="tag">pending</span></td><td>0</td></tr>
+                  <tr><td>dlv_7be0…</td><td>crm.northwind.io</td><td><span class="tag">pending</span></td><td>0</td></tr>
+                  <tr><td>dlv_c093…</td><td>stats.example.org</td><td><span class="tag">pending</span></td><td>0</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p class="panel-note">slack.bridge.local only subscribes to <code>user.signup</code>, so it gets no row. The event and its deliveries commit together.</p>
+          </figure>
+
+          <figure class="panel">
+            <div class="panel-bar"><i></i><i></i><i></i><span>store/postgres.go · ClaimDue</span></div>
+<pre><span class="k">WITH</span> due <span class="k">AS</span> (
+  <span class="k">SELECT</span> id <span class="k">FROM</span> deliveries
+  <span class="k">WHERE</span> status = <span class="s">'pending'</span>
+    <span class="k">AND</span> next_attempt_at &lt;= $1
+  <span class="k">ORDER BY</span> next_attempt_at
+  <span class="k">LIMIT</span> $2
+  <span class="k">FOR UPDATE SKIP LOCKED</span>  <span class="c">-- others skip, never wait</span>
+)
+<span class="k">UPDATE</span> deliveries d
+<span class="k">SET</span> next_attempt_at = $3     <span class="c">-- the lease</span>
+<span class="k">FROM</span> due <span class="k">WHERE</span> d.id = due.id</pre>
+          </figure>
+
+          <figure class="panel">
+            <div class="panel-bar"><i></i><i></i><i></i><span>Request received by billing.acme.dev</span></div>
+<pre><span class="k">POST</span> /hooks HTTP/1.1
+<span class="f">Content-Type</span>: application/json
+<span class="f">Hookrelay-Event-Id</span>: evt_9c2e41f07a3b5d18e6c0f2a4
+<span class="f">Hookrelay-Event-Type</span>: order.paid
+<span class="f">Hookrelay-Signature</span>: t=<span class="n">1763553871</span>,
+    v1=<span class="s">6f1d0c8e…b2a93e</span>
+
+{<span class="f">"order_id"</span>:<span class="n">1042</span>}</pre>
+          </figure>
+
+          <figure class="panel">
+            <div class="panel-bar"><i></i><i></i><i></i><span>Delivery dlv_7be0… · crm.northwind.io</span></div>
+            <ol class="timeline">
+              <li><span class="when">attempt 1</span><span class="failc">503 Service Unavailable</span><span class="tag retry">retry in ~5s</span></li>
+              <li><span class="when">attempt 2</span><span class="failc">503 Service Unavailable</span><span class="tag retry">retry in ~10s</span></li>
+              <li><span class="when">attempt 3</span><span class="okc">200 OK</span><span class="tag ok">delivered</span></li>
+            </ol>
+            <p class="panel-note">After 10 failed attempts a delivery is marked <span class="failc">failed</span> and stays in the dashboard with its last error.</p>
+          </figure>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== Retries ===== -->
+  <section class="retries" id="retries" aria-labelledby="retries-title">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="kicker reveal">Retries</p>
+        <h2 class="big reveal" style="--d:1" id="retries-title">Patient by design.</h2>
+        <p class="lede reveal" style="--d:2">Each failure doubles the wait, starting at 5 seconds. <strong>Jitter</strong> spreads retries out, so an endpoint coming back from an outage isn't hit by every queued delivery at the same moment.</p>
+      </div>
+
+      <div class="chart reveal" style="--d:1" role="img" aria-label="Bar chart on a log scale of the wait before each retry: 5 seconds after attempt 1, doubling each time to 21 minutes 20 seconds after attempt 9.">
+        <div class="chart-y" aria-hidden="true">
+          <span style="bottom:calc(1/9*100%)">5s</span>
+          <span style="bottom:calc(4/9*100%)">40s</span>
+          <span style="bottom:calc(7/9*100%)">5m 20s</span>
+          <span style="bottom:100%">21m 20s</span>
+        </div>
+        <div class="chart-plot">
+          <div class="chart-grid" style="bottom:calc(1/9*100%)"></div>
+          <div class="chart-grid" style="bottom:calc(4/9*100%)"></div>
+          <div class="chart-grid" style="bottom:calc(7/9*100%)"></div>
+          <div class="chart-grid" style="bottom:100%"></div>
+          <div class="bars" id="bars">
+            <div class="bar" style="--h:1;--i:0"><span class="bar-jit"></span><span class="bar-fix"></span><span class="bar-val">5s</span></div>
+            <div class="bar" style="--h:2;--i:1"><span class="bar-jit"></span><span class="bar-fix"></span><span class="bar-val">10s</span></div>
+            <div class="bar" style="--h:3;--i:2"><span class="bar-jit"></span><span class="bar-fix"></span><span class="bar-val">20s</span></div>
+            <div class="bar" style="--h:4;--i:3"><span class="bar-jit"></span><span class="bar-fix"></span><span class="bar-val">40s</span></div>
+            <div class="bar" style="--h:5;--i:4"><span class="bar-jit"></span><span class="bar-fix"></span><span class="bar-val">1m 20s</span></div>
+            <div class="bar" style="--h:6;--i:5"><span class="bar-jit"></span><span class="bar-fix"></span><span class="bar-val">2m 40s</span></div>
+            <div class="bar" style="--h:7;--i:6"><span class="bar-jit"></span><span class="bar-fix"></span><span class="bar-val">5m 20s</span></div>
+            <div class="bar" style="--h:8;--i:7"><span class="bar-jit"></span><span class="bar-fix"></span><span class="bar-val">10m 40s</span></div>
+            <div class="bar" style="--h:9;--i:8"><span class="bar-jit"></span><span class="bar-fix"></span><span class="bar-val">21m 20s</span></div>
+          </div>
+        </div>
+        <div class="chart-x" aria-hidden="true">
+          <span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span>
+        </div>
+        <div class="chart-caption">
+          <span>Wait after failed attempt n · log scale</span>
+          <span class="legend"><span><i class="lf"></i>always waited</span><span><i class="lj"></i>random jitter</span></span>
+        </div>
+      </div>
+      <p class="end-note reveal">Attempt 10 fails <span aria-hidden="true">→</span> <span class="tag fail">failed</span> after at most 42m 35s of waiting, with the last error kept for you to inspect.</p>
+    </div>
+  </section>
+
+  <!-- ===== Engineering ===== -->
+  <section class="features" id="features" aria-labelledby="features-title">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="kicker reveal">Engineering</p>
+        <h2 class="big reveal" style="--d:1" id="features-title">Built like production software.</h2>
+      </div>
+
+      <div class="bento">
+        <article class="tile wide reveal">
+          <h3>Postgres is the queue.</h3>
+          <p>No Redis, no Kafka. The deliveries table is the work queue, and <strong>SKIP LOCKED</strong> lets any number of workers pull from it without ever sending the same delivery twice at once.</p>
+          <div class="tile-art queue" id="queue" aria-hidden="true">
+            <div class="qrow"><span class="qid">dlv_41a7c2…  billing.acme.dev</span><span class="tag">pending</span></div>
+            <div class="qrow"><span class="qid">dlv_7be09d…  crm.northwind.io</span><span class="tag">pending</span></div>
+            <div class="qrow"><span class="qid">dlv_c0933e…  stats.example.org</span><span class="tag">pending</span></div>
+            <div class="qrow"><span class="qid">dlv_e5d1f4…  billing.acme.dev</span><span class="tag">pending</span></div>
+          </div>
+        </article>
+
+        <article class="tile reveal" style="--d:1">
+          <h3>Signed requests.</h3>
+          <p>HMAC-SHA256 over the timestamp and body. Receivers verify with one call and a constant-time compare.</p>
+          <div class="tile-art mono-block">t=1763553871,
+v1=6f1d0c8e4b…a93e</div>
+        </article>
+
+        <article class="tile reveal">
+          <h3>Crash-safe leases.</h3>
+          <p>A claimed delivery is reserved for two minutes. If a worker dies mid-send, the lease runs out and another worker picks it up.</p>
+          <div class="tile-art lease" aria-hidden="true">
+            <svg viewBox="0 0 92 92"><circle class="track" cx="46" cy="46" r="38"/><circle class="arc" cx="46" cy="46" r="38"/></svg>
+            <span class="lease-text">lease: 2m<br>then claimable again</span>
+          </div>
+        </article>
+
+        <article class="tile reveal" style="--d:1">
+          <h3>At-least-once.</h3>
+          <p>A retry can repeat a request that actually arrived. Every request carries a stable <strong>Hookrelay-Event-Id</strong>, so receivers can drop duplicates.</p>
+        </article>
+
+        <article class="tile reveal" style="--d:2">
+          <h3>Graceful shutdown.</h3>
+          <p>On SIGTERM it stops taking work and lets requests already in flight finish.</p>
+          <div class="tile-art mono-block">SIGTERM
+<span class="dim">→</span> stop accepting requests
+<span class="dim">→</span> finish in-flight deliveries
+<span class="dim">→</span> exit 0</div>
+        </article>
+
+        <article class="tile reveal">
+          <div class="huge grad">1</div>
+          <h3>External dependency.</h3>
+          <p>pgx for PostgreSQL. Routing, logging and HTTP come from Go's standard library.</p>
+        </article>
+
+        <article class="tile wide reveal" style="--d:1">
+          <h3>Tested against real Postgres.</h3>
+          <p>One contract suite runs against both the in-memory store and PostgreSQL in CI, with the race detector on.</p>
+          <div class="tile-art suite">
+            <span>EndpointLifecycle</span>
+            <span>CreateEventFansOutToSubscribers</span>
+            <span>ClaimDueRespectsScheduleAndLease</span>
+            <span>RecordAttempt</span>
+            <span>DeleteEndpointRemovesDeliveries</span>
+            <span>ConcurrentClaimsNeverOverlap</span>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== Numbers ===== -->
+  <section class="numbers" aria-label="Defaults">
+    <div class="wrap">
+      <div class="stats">
+        <div class="stat reveal"><b data-count="10">10</b><span>attempts before a delivery is marked failed</span></div>
+        <div class="stat reveal" style="--d:1"><b><span data-count="5">5</span><small>s</small></b><span>first retry delay, doubling up to an hour</span></div>
+        <div class="stat reveal" style="--d:2"><b><span data-count="2">2</span><small>min</small></b><span>lease before a stuck delivery is retried</span></div>
+        <div class="stat reveal" style="--d:3"><b><span data-count="5">5</span><small>min</small></b><span>window in which a signature's timestamp is accepted</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== API ===== -->
+  <section class="api" id="api" aria-labelledby="api-title">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="kicker reveal">API</p>
+        <h2 class="big reveal" style="--d:1" id="api-title">Two calls to start.</h2>
+      </div>
+
+      <div class="reveal">
+        <div class="tabs" role="tablist" aria-label="Code examples">
+          <button class="tab" role="tab" id="tab-0" aria-selected="true" aria-controls="code-0">Subscribe</button>
+          <button class="tab" role="tab" id="tab-1" aria-selected="false" aria-controls="code-1" tabindex="-1">Publish</button>
+          <button class="tab" role="tab" id="tab-2" aria-selected="false" aria-controls="code-2" tabindex="-1">Verify in Go</button>
+        </div>
+
+        <figure class="panel codecard" role="tabpanel" id="code-0" aria-labelledby="tab-0">
+          <button class="copy" type="button">Copy</button>
+<pre>curl -X POST localhost:8080/v1/endpoints \
+  -H <span class="s">"Authorization: Bearer dev-key"</span> \
+  -d <span class="s">'{
+    "url": "http://receiver:9000/webhook",
+    "event_types": ["order.paid", "order.refunded"],
+    "secret": "whsec_demo_change_me"
+  }'</span></pre>
+        </figure>
+        <figure class="panel codecard" role="tabpanel" id="code-1" aria-labelledby="tab-1" hidden>
+          <button class="copy" type="button">Copy</button>
+<pre>curl -X POST localhost:8080/v1/events \
+  -H <span class="s">"Authorization: Bearer dev-key"</span> \
+  -d <span class="s">'{"type": "order.paid", "payload": {"order_id": 1042, "total": "59.00"}}'</span></pre>
+        </figure>
+        <figure class="panel codecard" role="tabpanel" id="code-2" aria-labelledby="tab-2" hidden>
+          <button class="copy" type="button">Copy</button>
+<pre><span class="k">func</span> <span class="f">handleWebhook</span>(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.<span class="f">ReadAll</span>(r.Body)
+	err := signature.<span class="f">Verify</span>(secret, r.Header.<span class="f">Get</span>(signature.Header),
+		body, <span class="n">5</span>*time.Minute, time.<span class="f">Now</span>())
+	<span class="k">if</span> err != <span class="k">nil</span> {
+		http.<span class="f">Error</span>(w, <span class="s">"invalid signature"</span>, http.StatusUnauthorized)
+		<span class="k">return</span>
+	}
+	<span class="c">// Safe to trust body. Skip it if you've seen this event ID before.</span>
+	w.<span class="f">WriteHeader</span>(http.StatusNoContent)
+}</pre>
+        </figure>
+      </div>
+
+      <div class="table-scroll reveal">
+        <table class="routes">
+          <tbody>
+            <tr><td class="m-post">POST</td><td>/v1/endpoints</td><td>Subscribe a URL to event types. Returns the signing secret once.</td></tr>
+            <tr><td class="m-get">GET</td><td>/v1/endpoints</td><td>List subscribers.</td></tr>
+            <tr><td class="m-del">DELETE</td><td>/v1/endpoints/{id}</td><td>Remove a subscriber and its queued deliveries.</td></tr>
+            <tr><td class="m-post">POST</td><td>/v1/events</td><td>Publish an event. Responds 202 with the queued deliveries.</td></tr>
+            <tr><td class="m-get">GET</td><td>/v1/events</td><td>Recent events with each delivery's status.</td></tr>
+            <tr><td class="m-get">GET</td><td>/v1/events/{id}</td><td>One event and its deliveries.</td></tr>
+            <tr><td class="m-get">GET</td><td>/v1/stats</td><td>Totals for the dashboard.</td></tr>
+            <tr><td class="m-get">GET</td><td>/healthz</td><td>Liveness check. Needs no API key.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== CTA ===== -->
+  <section class="cta" aria-labelledby="cta-title">
+    <div class="wrap">
+      <h2 class="big reveal" id="cta-title">Run it on your machine.</h2>
+      <div class="reveal" style="--d:1">
+        <div class="cmd"><code><span class="dollar">$ </span>docker compose up</code><button class="copy" type="button" data-copy="docker compose up">Copy</button></div>
+      </div>
+      <p class="lede reveal" style="--d:2">Starts PostgreSQL, hookrelay on port 8080, and a demo receiver that fails 30% of the time so you can watch retries happen.</p>
+      <div class="cta-row reveal" style="--d:3">
+        <a class="pill" data-github href="https://github.com/martonbarni-a11y/hookrelay">View on GitHub</a>
+        <a class="textlink" href="dashboard.html">Open the dashboard</a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>hookrelay · MIT License</span>
+    <span>Go 1.23 · PostgreSQL 16 · <a data-github href="https://github.com/martonbarni-a11y/hookrelay">Source</a></span>
+  </div>
+</footer>
+
+<script>
+(function () {
+  'use strict';
+  window.__hookrelayReady = true;
+  var root = document.documentElement;
+  var moving = root.classList.contains('motion');
+  var clamp = function (v, a, b) { return Math.min(b, Math.max(a, v)); };
+  var sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+
+  /* ---------- Nav hairline ---------- */
+  var nav = document.getElementById('nav');
+
+  /* ---------- Reveal on scroll ---------- */
+  var reveals = document.querySelectorAll('.reveal, #bars');
+  if (moving && 'IntersectionObserver' in window) {
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) {
+        if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
+      });
+    }, { rootMargin: '0px 0px -12% 0px', threshold: 0.12 });
+    reveals.forEach(function (el) { io.observe(el); });
+  } else {
+    reveals.forEach(function (el) { el.classList.add('in'); });
+  }
+
+  /* ---------- Scroll-scrubbed statement ---------- */
+  var scrub = document.getElementById('scrub');
+  var words = [];
+  if (moving) {
+    var highlight = { 'fire-and-forget.': true };
+    var text = scrub.textContent.trim().split(/\s+/);
+    scrub.textContent = '';
+    text.forEach(function (w, i) {
+      var s = document.createElement('span');
+      s.className = 'w' + (highlight[w] || w === 'Nothing' || w === 'is' && text[i - 1] === 'Nothing' ? ' hl' : '');
+      s.textContent = w;
+      scrub.appendChild(s);
+      if (i < text.length - 1) scrub.appendChild(document.createTextNode(' '));
+      words.push(s);
+    });
+  }
+
+  /* ---------- Pinned "How it works" ---------- */
+  var track = document.getElementById('how-track');
+  var steps = Array.prototype.slice.call(document.querySelectorAll('#how-steps .step'));
+  var panels = Array.prototype.slice.call(document.querySelectorAll('#how-visual .panel'));
+  var bar = document.getElementById('how-bar');
+  var activeStep = 0;
+  function setStep(i) {
+    if (i === activeStep) return;
+    activeStep = i;
+    steps.forEach(function (s, k) { s.classList.toggle('is-active', k === i); });
+    panels.forEach(function (p, k) { p.classList.toggle('is-active', k === i); });
+  }
+
+  /* ---------- Hero stage zoom ---------- */
+  var stage = document.getElementById('stage');
+  var stageFrame = stage.querySelector('.stage-frame');
+
+  var ticking = false;
+  function onScroll() {
+    ticking = false;
+    var vh = window.innerHeight;
+    nav.classList.toggle('scrolled', window.scrollY > 8);
+    if (!moving) return;
+
+    // Hero visual grows to full size as it comes into view.
+    var sr = stage.getBoundingClientRect();
+    var enter = clamp((vh - sr.top) / (vh * 0.9), 0, 1);
+    stageFrame.style.transform = 'scale(' + (0.92 + 0.08 * enter).toFixed(4) + ')';
+
+    // Words light up as the paragraph passes through the viewport.
+    var r = scrub.getBoundingClientRect();
+    var start = vh * 0.85, end = vh * 0.35;
+    var p = clamp((start - r.top) / (start - end + r.height * 0.6), 0, 1);
+    var lit = Math.round(p * words.length);
+    for (var i = 0; i < words.length; i++) words[i].classList.toggle('on', i < lit);
+
+    // Pinned section progress.
+    var tr = track.getBoundingClientRect();
+    var total = tr.height - vh;
+    var hp = clamp(-tr.top / total, 0, 1);
+    bar.style.transform = 'scaleX(' + hp.toFixed(4) + ')';
+    setStep(Math.min(steps.length - 1, Math.floor(hp * steps.length * 0.999)));
+  }
+  function requestTick() { if (!ticking) { ticking = true; requestAnimationFrame(onScroll); } }
+  window.addEventListener('scroll', requestTick, { passive: true });
+  window.addEventListener('resize', requestTick);
+  onScroll();
+  if (!moving) {
+    steps.forEach(function (s) { s.classList.add('is-active'); });
+    panels.forEach(function (p) { p.classList.add('is-active'); });
+  }
+
+  /* ---------- Count-up numbers ---------- */
+  var counters = document.querySelectorAll('[data-count]');
+  if (moving && 'IntersectionObserver' in window) {
+    var co = new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) {
+        if (!e.isIntersecting) return;
+        co.unobserve(e.target);
+        var el = e.target, to = +el.getAttribute('data-count'), t0 = performance.now(), dur = 1200;
+        (function frame(now) {
+          var k = clamp((now - t0) / dur, 0, 1);
+          var eased = 1 - Math.pow(1 - k, 3);
+          el.textContent = Math.round(to * eased);
+          if (k < 1) requestAnimationFrame(frame);
+        })(t0);
+      });
+    }, { threshold: 0.6 });
+    counters.forEach(function (c) { c.textContent = '0'; co.observe(c); });
+  }
+
+  /* ---------- Tabs ---------- */
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.tab'));
+  function selectTab(i, focus) {
+    tabs.forEach(function (t, k) {
+      var on = k === i;
+      t.setAttribute('aria-selected', on ? 'true' : 'false');
+      t.tabIndex = on ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
+    });
+    if (focus) tabs[i].focus();
+  }
+  tabs.forEach(function (t, i) {
+    t.addEventListener('click', function () { selectTab(i); });
+    t.addEventListener('keydown', function (e) {
+      if (e.key === 'ArrowRight') selectTab((i + 1) % tabs.length, true);
+      if (e.key === 'ArrowLeft') selectTab((i + tabs.length - 1) % tabs.length, true);
+    });
+  });
+
+  /* ---------- Copy buttons ---------- */
+  document.querySelectorAll('.copy').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var text = btn.getAttribute('data-copy') || btn.parentElement.querySelector('pre').textContent;
+      var done = function (label) { btn.textContent = label; setTimeout(function () { btn.textContent = 'Copy'; }, 1600); };
+      var fallback = function () {
+        var target = btn.parentElement.querySelector('pre, code');
+        var range = document.createRange();
+        range.selectNodeContents(target);
+        var sel = window.getSelection();
+        sel.removeAllRanges(); sel.addRange(range);
+        done('Selected');
+      };
+      try {
+        navigator.clipboard.writeText(text).then(function () { done('Copied'); }, fallback);
+      } catch (err) { fallback(); }
+    });
+  });
+
+  /* ---------- Queue tile ---------- */
+  var qrows = Array.prototype.slice.call(document.querySelectorAll('#queue .qrow'));
+  if (moving && qrows.length) {
+    var qi = 0;
+    setInterval(function () {
+      var row = qrows[qi % qrows.length];
+      var tag = row.querySelector('.tag');
+      var w = (qi % 3) + 1;
+      row.removeAttribute('data-done');
+      row.setAttribute('data-w', w);
+      tag.className = 'tag sig'; tag.textContent = 'worker ' + w;
+      setTimeout(function () {
+        row.removeAttribute('data-w'); row.setAttribute('data-done', '');
+        tag.className = 'tag ok'; tag.textContent = 'delivered';
+      }, 1500);
+      setTimeout(function () {
+        row.removeAttribute('data-done');
+        tag.className = 'tag'; tag.textContent = 'pending';
+      }, 4200);
+      qi++;
+    }, 900);
+  }
+
+  /* ---------- Hero flow animation ---------- */
+  var NS = 'http://www.w3.org/2000/svg';
+  var svg = document.getElementById('flow');
+  var layer = document.getElementById('packets');
+  var pathIn = document.getElementById('p-in');
+  var outs = Array.prototype.slice.call(svg.querySelectorAll('.p-out'));
+  var eps = Array.prototype.slice.call(svg.querySelectorAll('.ep'));
+  var ring = document.getElementById('ring');
+  var evtLabel = document.getElementById('evt-label');
+  var log = document.getElementById('log');
+  var hosts = ['billing.acme.dev', 'slack.bridge.local', 'crm.northwind.io', 'stats.example.org'];
+
+  function setEp(i, state, label) {
+    var ep = eps[i];
+    ep.setAttribute('data-state', state);
+    var chip = ep.querySelector('.chip');
+    chip.setAttribute('data-state', state);
+    chip.querySelector('text').textContent = label;
+  }
+  function clock() {
+    var d = new Date();
+    return [d.getHours(), d.getMinutes(), d.getSeconds()].map(function (n) { return String(n).padStart(2, '0'); }).join(':');
+  }
+  function addLog(html) {
+    var line = document.createElement('div');
+    line.innerHTML = '<span class="t">' + clock() + '</span>  ' + html;
+    log.appendChild(line);
+    while (log.children.length > 4) log.removeChild(log.firstChild);
+  }
+  function randomId() {
+    var s = '';
+    for (var i = 0; i < 8; i++) s += '0123456789abcdef'[Math.floor(Math.random() * 16)];
+    return 'evt_' + s + '…';
+  }
+  function travel(path, cls, dur) {
+    return new Promise(function (resolve) {
+      var len = path.getTotalLength();
+      var dot = document.createElementNS(NS, 'circle');
+      dot.setAttribute('r', '6');
+      dot.setAttribute('class', 'packet ' + cls);
+      layer.appendChild(dot);
+      var t0 = null;
+      function frame(now) {
+        if (t0 === null) t0 = now;
+        var p = clamp((now - t0) / dur, 0, 1);
+        var e = p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+        var pt = path.getPointAtLength(e * len);
+        dot.setAttribute('cx', pt.x);
+        dot.setAttribute('cy', pt.y);
+        if (p < 1) requestAnimationFrame(frame); else { dot.remove(); resolve(); }
+      }
+      requestAnimationFrame(frame);
+    });
+  }
+  function pulse() {
+    ring.classList.remove('hit');
+    void ring.getBoundingClientRect();
+    ring.classList.add('hit');
+  }
+
+  var visible = true;
+  var wake = null;
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver(function (entries) {
+      visible = entries[0].isIntersecting;
+      if (visible && wake) { wake(); wake = null; }
+    }).observe(stage);
+  }
+  function whenVisible() {
+    if (visible && !document.hidden) return Promise.resolve();
+    return new Promise(function (r) {
+      wake = r;
+      document.addEventListener('visibilitychange', function h() {
+        if (!document.hidden && visible) { document.removeEventListener('visibilitychange', h); if (wake) { wake(); wake = null; } }
+      });
+    });
+  }
+
+  var scenarios = [
+    { type: 'order.paid', fail: 2, skip: 1 },
+    { type: 'user.signup', fail: -1, skip: -1 },
+    { type: 'invoice.overdue', fail: 0, skip: 1 },
+  ];
+
+  async function cycle(sc) {
+    await whenVisible();
+    eps.forEach(function (_, i) { setEp(i, 'idle', 'waiting'); });
+    evtLabel.textContent = sc.type;
+    var id = randomId();
+    await travel(pathIn, 'sig', 750);
+    pulse();
+    var targets = [0, 1, 2, 3].filter(function (i) { return i !== sc.skip; });
+    if (sc.skip >= 0) setEp(sc.skip, 'idle', 'not subscribed');
+    addLog('<span class="id">' + id + '</span>  ' + sc.type + ' → ' + targets.length + ' deliveries queued');
+
+    await Promise.all(targets.map(function (i, k) {
+      return sleep(k * 90).then(function () { return travel(outs[i], 'sig', 950); }).then(function () {
+        if (i === sc.fail) setEp(i, 'fail', '503');
+        else setEp(i, 'ok', '200 OK');
+      });
+    }));
+
+    if (sc.fail >= 0) {
+      var host = hosts[sc.fail];
+      addLog(host + '  <span class="fail">503</span>  attempt 1, <span class="retry">retry in ~5s</span>');
+      await sleep(700);
+      setEp(sc.fail, 'retry', 'retry in ~5s');
+      await sleep(1300);
+      await travel(outs[sc.fail], 'retry', 950);
+      setEp(sc.fail, 'ok', '200 OK · try 2');
+      addLog(host + '  <span class="ok">200 OK</span>  attempt 2, delivered');
+    }
+    await sleep(2400);
+  }
+
+  if (moving) {
+    log.innerHTML = '';
+    (async function loop() {
+      for (var k = 0; ; k++) await cycle(scenarios[k % scenarios.length]);
+    })();
+  } else {
+    // Static frame: the end state of the first scenario.
+    setEp(0, 'ok', '200 OK');
+    setEp(1, 'idle', 'not subscribed');
+    setEp(2, 'ok', '200 OK · try 2');
+    setEp(3, 'ok', '200 OK');
+  }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,627 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>hookrelay Dashboard</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: summary tiles on top, then subscribers + test-event forms side by side,
+   then the live event feed. Same type and motion language as the landing page. */
+:root {
+  --bg: #f5f5f7;
+  --surface: #ffffff;
+  --surface-2: #f0f0f3;
+  --line: rgba(0, 0, 0, 0.08);
+  --fg: #1d1d1f;
+  --fg-2: #6e6e73;
+  --fg-3: #a1a1a6;
+  --accent: #0071e3;
+  --accent-hover: #0077ed;
+  --on-accent: #ffffff;
+  --ok: #1f9d55;
+  --retry: #b86e00;
+  --fail: #d70015;
+  --ok-bg: rgba(31, 157, 85, 0.12);
+  --retry-bg: rgba(184, 110, 0, 0.12);
+  --fail-bg: rgba(215, 0, 21, 0.1);
+  --idle-bg: rgba(0, 0, 0, 0.05);
+  --header-bg: rgba(245, 245, 247, 0.78);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 28px rgba(0, 0, 0, 0.06);
+
+  --text: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --ease: cubic-bezier(0.4, 0, 0.6, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #000000;
+    --surface: #161618;
+    --surface-2: #1f1f22;
+    --line: rgba(255, 255, 255, 0.09);
+    --fg: #f5f5f7;
+    --fg-2: #a1a1a6;
+    --fg-3: #636366;
+    --accent: #0a84ff;
+    --accent-hover: #2b95ff;
+    --on-accent: #ffffff;
+    --ok: #34d17a;
+    --retry: #ffb340;
+    --fail: #ff5f57;
+    --ok-bg: rgba(52, 209, 122, 0.14);
+    --retry-bg: rgba(255, 179, 64, 0.16);
+    --fail-bg: rgba(255, 95, 87, 0.16);
+    --idle-bg: rgba(255, 255, 255, 0.07);
+    --header-bg: rgba(0, 0, 0, 0.72);
+    --shadow: none;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #000000;
+  --surface: #161618;
+  --surface-2: #1f1f22;
+  --line: rgba(255, 255, 255, 0.09);
+  --fg: #f5f5f7;
+  --fg-2: #a1a1a6;
+  --fg-3: #636366;
+  --accent: #0a84ff;
+  --accent-hover: #2b95ff;
+  --on-accent: #ffffff;
+  --ok: #34d17a;
+  --retry: #ffb340;
+  --fail: #ff5f57;
+  --ok-bg: rgba(52, 209, 122, 0.14);
+  --retry-bg: rgba(255, 179, 64, 0.16);
+  --fail-bg: rgba(255, 95, 87, 0.16);
+  --idle-bg: rgba(255, 255, 255, 0.07);
+  --header-bg: rgba(0, 0, 0, 0.72);
+  --shadow: none;
+  color-scheme: dark;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 400 15px/1.47 var(--text);
+  letter-spacing: -0.016em;
+  -webkit-font-smoothing: antialiased;
+}
+body::before {
+  content: ""; position: fixed; inset: 0 0 auto;
+  height: env(safe-area-inset-top, 0px); z-index: 10;
+  background: var(--bg);
+}
+h1, h2 { margin: 0; text-wrap: balance; }
+p { margin: 0; }
+a { color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.wrap {
+  max-width: 1160px; margin: 0 auto;
+  padding-left: max(20px, env(safe-area-inset-left, 0px));
+  padding-right: max(20px, env(safe-area-inset-right, 0px));
+}
+
+/* Header */
+.top {
+  position: sticky; top: env(safe-area-inset-top, 0px); z-index: 9;
+  background: var(--header-bg);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
+  border-bottom: 1px solid var(--line);
+}
+.top-in { min-height: 52px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding-block: 8px; }
+.brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; font-size: 17px; color: var(--fg); text-decoration: none; letter-spacing: -0.02em; }
+.brand svg { width: 22px; height: 22px; }
+.brand small { color: var(--fg-2); font-weight: 400; }
+.keyform { display: flex; gap: 8px; margin-left: auto; align-items: center; flex-wrap: wrap; }
+.status {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 4px 12px; border-radius: 99px;
+  background: var(--idle-bg); color: var(--fg-2);
+  font-size: 12px; font-weight: 500;
+}
+.status i { width: 8px; height: 8px; border-radius: 50%; background: var(--fg-3); }
+.status[data-mode="live"] { background: var(--ok-bg); color: var(--ok); }
+.status[data-mode="live"] i { background: var(--ok); animation: beat 2s var(--ease) infinite; }
+.status[data-mode="sample"] { background: var(--retry-bg); color: var(--retry); }
+.status[data-mode="sample"] i { background: var(--retry); }
+.status[data-mode="key"] { background: var(--fail-bg); color: var(--fail); }
+.status[data-mode="key"] i { background: var(--fail); }
+@keyframes beat { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+input, textarea {
+  font: inherit; color: var(--fg);
+  background: var(--surface); border: 1px solid var(--line);
+  border-radius: 10px; padding: 9px 12px;
+  transition: border-color 0.2s var(--ease), box-shadow 0.2s var(--ease);
+  min-width: 0;
+}
+input:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent); }
+textarea { font-family: var(--mono); font-size: 13px; letter-spacing: 0; resize: vertical; min-height: 120px; width: 100%; }
+#apiKey { width: 180px; padding: 6px 12px; border-radius: 99px; font-size: 13px; }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  border: 0; cursor: pointer;
+  padding: 8px 18px; border-radius: 99px;
+  background: var(--accent); color: var(--on-accent);
+  font: 500 14px var(--text); letter-spacing: -0.01em;
+  transition: background-color 0.2s var(--ease), transform 0.2s var(--ease), opacity 0.2s var(--ease);
+}
+.btn:hover { background: var(--accent-hover); }
+.btn:active { transform: scale(0.97); }
+.btn:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+.btn-sm { padding: 5px 14px; font-size: 13px; }
+.btn-quiet { background: var(--idle-bg); color: var(--fg); }
+.btn-quiet:hover { background: var(--surface-2); }
+.btn-danger { background: var(--fail-bg); color: var(--fail); }
+.btn-danger:hover { background: var(--fail); color: var(--on-accent); }
+
+/* Page */
+main { padding-block: 40px 80px; display: grid; gap: 28px; }
+.head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px; }
+.head h1 { font-size: clamp(32px, 4vw, 44px); font-weight: 700; letter-spacing: -0.035em; line-height: 1.05; }
+.head p { color: var(--fg-2); }
+.banner {
+  display: flex; gap: 12px; align-items: flex-start;
+  padding: 14px 18px; border-radius: 14px;
+  background: var(--retry-bg); color: var(--fg);
+  font-size: 14px;
+}
+.banner code { font-family: var(--mono); font-size: 13px; }
+.banner.err { background: var(--fail-bg); }
+
+.tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; }
+.tile { background: var(--surface); border-radius: 18px; padding: 18px 20px; box-shadow: var(--shadow); display: grid; gap: 4px; }
+.tile span { color: var(--fg-2); font-size: 13px; font-weight: 500; display: flex; align-items: center; gap: 7px; }
+.tile b { font-size: 34px; font-weight: 700; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.dot.ok { background: var(--ok); } .dot.retry { background: var(--retry); } .dot.fail { background: var(--fail); }
+.bump { animation: bump 0.6s var(--ease-out); }
+@keyframes bump { from { transform: translateY(-6px); opacity: 0.3; } to { transform: none; opacity: 1; } }
+
+.cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+.card { background: var(--surface); border-radius: 20px; box-shadow: var(--shadow); overflow: hidden; }
+.card-h { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 18px 22px 0; }
+.card-h h2 { font-size: 19px; font-weight: 600; letter-spacing: -0.02em; }
+.card-h span { color: var(--fg-2); font-size: 13px; }
+.card-b { padding: 16px 22px 22px; display: grid; gap: 14px; }
+
+.eplist { list-style: none; margin: 0; padding: 0; display: grid; }
+.eplist li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.eplist li:first-child { padding-top: 0; }
+.ep-url { font-family: var(--mono); font-size: 13px; letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.chip { padding: 2px 9px; border-radius: 99px; background: var(--idle-bg); color: var(--fg-2); font: 500 11.5px var(--mono); letter-spacing: 0; }
+.empty { color: var(--fg-2); font-size: 14px; padding: 6px 0 2px; }
+
+form { display: grid; gap: 10px; }
+label { display: grid; gap: 5px; font-size: 13px; font-weight: 500; color: var(--fg-2); }
+label input { width: 100%; }
+.row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.form-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.hint { color: var(--fg-2); font-size: 12.5px; }
+.secret {
+  display: grid; gap: 8px; padding: 14px 16px; border-radius: 14px;
+  background: var(--ok-bg); font-size: 13px;
+}
+.secret code { font-family: var(--mono); font-size: 13px; word-break: break-all; color: var(--fg); }
+.secret-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+
+/* Event feed */
+.feed { list-style: none; margin: 0; padding: 0 22px 10px; }
+.ev { display: grid; grid-template-columns: minmax(180px, 260px) minmax(0, 1fr); gap: 16px; padding: 16px 0; border-top: 1px solid var(--line); }
+.ev.new { animation: slidein 0.7s var(--ease-out); }
+@keyframes slidein { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: none; } }
+.ev-type { font-weight: 600; letter-spacing: -0.015em; }
+.ev-meta { color: var(--fg-2); font: 400 12px var(--mono); letter-spacing: 0; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dl { display: flex; flex-wrap: wrap; gap: 8px; align-content: start; }
+.pill {
+  display: inline-flex; align-items: center; gap: 7px; max-width: 100%;
+  padding: 5px 12px 5px 10px; border-radius: 99px;
+  background: var(--idle-bg); color: var(--fg);
+  font: 500 12.5px var(--text); letter-spacing: -0.01em;
+  transition: background-color 0.4s var(--ease);
+}
+.pill .host { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pill .meta { color: var(--fg-2); font: 400 11.5px var(--mono); letter-spacing: 0; white-space: nowrap; }
+.pill i { width: 7px; height: 7px; border-radius: 50%; background: var(--fg-3); flex: none; }
+.pill[data-s="succeeded"] { background: var(--ok-bg); } .pill[data-s="succeeded"] i { background: var(--ok); }
+.pill[data-s="failed"] { background: var(--fail-bg); } .pill[data-s="failed"] i { background: var(--fail); }
+.pill[data-s="retrying"] { background: var(--retry-bg); } .pill[data-s="retrying"] i { background: var(--retry); }
+.pill[data-s="pending"] i { animation: beat 1.2s var(--ease) infinite; }
+.nodl { color: var(--fg-2); font-size: 13px; }
+
+@media (max-width: 960px) {
+  .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .cols { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 620px) {
+  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tiles .tile:first-child { grid-column: 1 / -1; }
+  .ev { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .row { grid-template-columns: minmax(0, 1fr); }
+  .keyform { margin-left: 0; width: 100%; }
+  #apiKey { flex: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="index.html">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="5" cy="12" r="2.6" style="fill:var(--accent)"/>
+        <path d="M7.6 12H12M12 12l6-6M12 12h6.4M12 12l6 6" style="stroke:var(--fg)" stroke-width="1.8" stroke-linecap="round" fill="none"/>
+        <circle cx="19.5" cy="5" r="1.9" style="fill:var(--ok)"/>
+        <circle cx="20.4" cy="12" r="1.9" style="fill:var(--ok)"/>
+        <circle cx="19.5" cy="19" r="1.9" style="fill:var(--retry)"/>
+      </svg>
+      hookrelay <small>Dashboard</small>
+    </a>
+    <form class="keyform" id="keyform" autocomplete="off">
+      <span class="status" id="status" data-mode="connecting"><i></i><span id="status-text">Connecting…</span></span>
+      <input id="apiKey" type="password" placeholder="API key" aria-label="API key">
+      <button class="btn btn-sm" type="submit">Connect</button>
+    </form>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="head">
+    <div>
+      <h1>Deliveries</h1>
+      <p id="subtitle">Live view of events and where each one has been delivered.</p>
+    </div>
+    <span class="hint" id="updated"></span>
+  </div>
+
+  <div class="banner" id="banner" hidden></div>
+
+  <section class="tiles" aria-label="Totals">
+    <div class="tile"><span>Subscribers</span><b id="t-endpoints">0</b></div>
+    <div class="tile"><span>Events</span><b id="t-events">0</b></div>
+    <div class="tile"><span><i class="dot retry"></i>Pending</span><b id="t-pending">0</b></div>
+    <div class="tile"><span><i class="dot ok"></i>Delivered</span><b id="t-succeeded">0</b></div>
+    <div class="tile"><span><i class="dot fail"></i>Failed</span><b id="t-failed">0</b></div>
+  </section>
+
+  <div class="cols">
+    <section class="card" aria-labelledby="subs-title">
+      <div class="card-h"><h2 id="subs-title">Subscribers</h2><span id="subs-count"></span></div>
+      <div class="card-b">
+        <ul class="eplist" id="eplist"></ul>
+        <form id="epform">
+          <div class="row">
+            <label for="ep-url">Endpoint URL<input id="ep-url" type="url" required placeholder="http://receiver:9000/webhook"></label>
+            <label for="ep-types">Event types<input id="ep-types" type="text" placeholder="order.paid, order.refunded"></label>
+          </div>
+          <label for="ep-secret">Signing secret (optional, 16+ characters)<input id="ep-secret" type="text" minlength="16" placeholder="Leave empty to generate one"></label>
+          <div class="form-foot">
+            <span class="hint">Leave event types empty to receive every event.</span>
+            <button class="btn" type="submit">Add subscriber</button>
+          </div>
+        </form>
+        <div class="secret" id="secret" hidden>
+          <strong>Copy this signing secret now. It won't be shown again.</strong>
+          <div class="secret-row"><code id="secret-value"></code><button class="btn btn-sm btn-quiet" type="button" id="secret-copy">Copy</button></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="send-title">
+      <div class="card-h"><h2 id="send-title">Send a test event</h2></div>
+      <div class="card-b">
+        <form id="evform">
+          <label for="ev-type">Event type<input id="ev-type" type="text" required value="order.paid"></label>
+          <label for="ev-payload">Payload (JSON)<textarea id="ev-payload" spellcheck="false">{
+  "order_id": 1042,
+  "total": "59.00",
+  "currency": "EUR"
+}</textarea></label>
+          <div class="form-foot">
+            <span class="hint" id="ev-msg">Delivered to every subscriber of this type.</span>
+            <button class="btn" type="submit">Publish event</button>
+          </div>
+        </form>
+      </div>
+    </section>
+  </div>
+
+  <section class="card" aria-labelledby="feed-title">
+    <div class="card-h"><h2 id="feed-title">Recent events</h2><span>Refreshes every 2 seconds</span></div>
+    <ul class="feed" id="feed"></ul>
+  </section>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var $ = function (id) { return document.getElementById(id); };
+  var KEY_STORE = 'hookrelay.apiKey';
+  var state = { key: '', mode: 'connecting', seen: {}, lastStats: null };
+
+  try { state.key = sessionStorage.getItem(KEY_STORE) || ''; } catch (e) { /* storage blocked */ }
+  $('apiKey').value = state.key;
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function host(url) { try { return new URL(url).host; } catch (e) { return url; } }
+  function ago(iso) {
+    var s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+    if (s < 5) return 'just now';
+    if (s < 60) return s + 's ago';
+    if (s < 3600) return Math.floor(s / 60) + 'm ago';
+    if (s < 86400) return Math.floor(s / 3600) + 'h ago';
+    return Math.floor(s / 86400) + 'd ago';
+  }
+  function until(iso) {
+    var s = Math.round((new Date(iso).getTime() - Date.now()) / 1000);
+    if (s <= 0) return 'now';
+    if (s < 60) return s + 's';
+    return Math.floor(s / 60) + 'm ' + (s % 60) + 's';
+  }
+
+  /* ---------- API ---------- */
+  function ApiError(message, code) { this.message = message; this.code = code; }
+  async function api(path, options) {
+    options = options || {};
+    var res;
+    try {
+      res = await fetch(path, {
+        method: options.method || 'GET',
+        headers: { 'Authorization': 'Bearer ' + state.key, 'Content-Type': 'application/json' },
+        body: options.body ? JSON.stringify(options.body) : undefined
+      });
+    } catch (e) {
+      throw new ApiError('Could not reach the server.', 'offline');
+    }
+    if (res.status === 204) return null;
+    var type = res.headers.get('content-type') || '';
+    if (type.indexOf('application/json') === -1) throw new ApiError('This page is not being served by hookrelay.', 'offline');
+    var body = await res.json();
+    if (res.status === 401) throw new ApiError(body.error, 401);
+    if (!res.ok) throw new ApiError(body.error || res.statusText, res.status);
+    return body;
+  }
+
+  /* ---------- Sample data (shown when no server is reachable) ---------- */
+  function sample() {
+    var now = Date.now();
+    var t = function (sec) { return new Date(now - sec * 1000).toISOString(); };
+    var eps = [
+      { id: 'ep_demo_billing', url: 'https://billing.acme.dev/hooks', event_types: ['order.paid', 'order.refunded'], created_at: t(9000) },
+      { id: 'ep_demo_crm', url: 'https://crm.northwind.io/webhooks/hookrelay', event_types: [], created_at: t(8000) },
+      { id: 'ep_demo_slack', url: 'http://slack.bridge.local/notify', event_types: ['user.signup'], created_at: t(7000) }
+    ];
+    function d(ep, status, attempts, code, err, next) {
+      return { endpoint_id: ep, status: status, attempts: attempts, last_status_code: code, last_error: err, next_attempt_at: new Date(now + (next || 0) * 1000).toISOString() };
+    }
+    var evs = [
+      { id: 'evt_5b1e0c9d2f7a4e6b8c3d1a09', type: 'order.paid', created_at: t(4), deliveries: [d('ep_demo_billing', 'pending', 0, 0, ''), d('ep_demo_crm', 'pending', 1, 503, 'endpoint responded 503 Service Unavailable', 6)] },
+      { id: 'evt_c2a94e7b1d0f3a5c6e8b2d47', type: 'user.signup', created_at: t(48), deliveries: [d('ep_demo_crm', 'succeeded', 1, 204, ''), d('ep_demo_slack', 'succeeded', 1, 200, '')] },
+      { id: 'evt_9c2e41f07a3b5d18e6c0f2a4', type: 'order.paid', created_at: t(190), deliveries: [d('ep_demo_billing', 'succeeded', 1, 200, ''), d('ep_demo_crm', 'succeeded', 3, 200, '')] },
+      { id: 'evt_17f3d8a2c6e9b0d4a5f1c3e8', type: 'order.refunded', created_at: t(860), deliveries: [d('ep_demo_billing', 'failed', 10, 500, 'endpoint responded 500 Internal Server Error'), d('ep_demo_crm', 'succeeded', 1, 204, '')] },
+      { id: 'evt_a0b7e3c5d9f2148e6c7b2a1d', type: 'invoice.created', created_at: t(2400), deliveries: [d('ep_demo_crm', 'succeeded', 1, 200, '')] }
+    ];
+    return {
+      stats: { endpoints: 3, events: 5, pending: 2, succeeded: 6, failed: 1 },
+      endpoints: eps,
+      events: evs
+    };
+  }
+
+  /* ---------- Rendering ---------- */
+  var statusText = { connecting: 'Connecting…', live: 'Live', sample: 'Sample data', key: 'API key needed' };
+  function setMode(mode, message) {
+    state.mode = mode;
+    $('status').setAttribute('data-mode', mode);
+    $('status-text').textContent = statusText[mode];
+    var banner = $('banner');
+    banner.hidden = !message;
+    banner.className = 'banner' + (mode === 'key' ? ' err' : '');
+    banner.innerHTML = message || '';
+    var disabled = mode !== 'live';
+    document.querySelectorAll('#epform button, #evform button').forEach(function (b) { b.disabled = disabled; });
+  }
+
+  function setNumber(id, value) {
+    var el = $(id);
+    if (el.textContent !== String(value)) {
+      el.textContent = value;
+      el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump');
+    }
+  }
+
+  var pendingDelete = null;
+  function renderEndpoints(eps) {
+    $('subs-count').textContent = eps.length === 1 ? '1 endpoint' : eps.length + ' endpoints';
+    var list = $('eplist');
+    if (!eps.length) {
+      list.innerHTML = '<li class="empty">No subscribers yet. Add an endpoint below to start receiving events.</li>';
+      return;
+    }
+    list.innerHTML = eps.map(function (ep) {
+      var types = ep.event_types && ep.event_types.length ? ep.event_types : ['all events'];
+      var confirming = pendingDelete === ep.id;
+      return '<li><div style="min-width:0"><div class="ep-url" title="' + esc(ep.url) + '">' + esc(ep.url) + '</div>' +
+        '<div class="chips">' + types.map(function (t) { return '<span class="chip">' + esc(t) + '</span>'; }).join('') + '</div></div>' +
+        '<button class="btn btn-sm ' + (confirming ? 'btn-danger' : 'btn-quiet') + '" type="button" data-del="' + esc(ep.id) + '"' +
+        (state.mode !== 'live' ? ' disabled' : '') + '>' + (confirming ? 'Confirm delete' : 'Delete') + '</button></li>';
+    }).join('');
+  }
+
+  function deliveryState(d) {
+    if (d.status === 'pending' && d.attempts > 0) return 'retrying';
+    return d.status;
+  }
+  function deliveryMeta(d) {
+    var s = deliveryState(d);
+    var tries = d.attempts === 1 ? '1 try' : d.attempts + ' tries';
+    if (s === 'succeeded') return (d.last_status_code || '') + ' · ' + tries;
+    if (s === 'failed') return (d.last_status_code || 'error') + ' · gave up after ' + d.attempts;
+    if (s === 'retrying') return (d.last_status_code || 'error') + ' · retry in ' + until(d.next_attempt_at);
+    return 'sending';
+  }
+
+  function renderEvents(evs, hosts) {
+    var feed = $('feed');
+    if (!evs.length) {
+      feed.innerHTML = '<li class="ev"><span class="empty">No events yet. Publish one with the form above or <code>POST /v1/events</code>.</span></li>';
+      return;
+    }
+    feed.innerHTML = evs.map(function (ev) {
+      var isNew = !state.seen[ev.id] && Object.keys(state.seen).length > 0;
+      var pills = ev.deliveries.length ? ev.deliveries.map(function (d) {
+        var s = deliveryState(d);
+        var title = d.last_error ? ' title="' + esc(d.last_error) + '"' : '';
+        return '<span class="pill" data-s="' + s + '"' + title + '><i></i><span class="host">' + esc(hosts[d.endpoint_id] || d.endpoint_id) +
+          '</span><span class="meta">' + esc(deliveryMeta(d)) + '</span></span>';
+      }).join('') : '<span class="nodl">No subscribers for this type</span>';
+      return '<li class="ev' + (isNew ? ' new' : '') + '"><div><div class="ev-type">' + esc(ev.type) + '</div>' +
+        '<div class="ev-meta">' + esc(ev.id) + ' · ' + esc(ago(ev.created_at)) + '</div></div>' +
+        '<div class="dl">' + pills + '</div></li>';
+    }).join('');
+    evs.forEach(function (ev) { state.seen[ev.id] = true; });
+  }
+
+  function render(data) {
+    var s = data.stats;
+    setNumber('t-endpoints', s.endpoints);
+    setNumber('t-events', s.events);
+    setNumber('t-pending', s.pending);
+    setNumber('t-succeeded', s.succeeded);
+    setNumber('t-failed', s.failed);
+    var hosts = {};
+    data.endpoints.forEach(function (ep) { hosts[ep.id] = host(ep.url); });
+    renderEndpoints(data.endpoints);
+    renderEvents(data.events, hosts);
+    $('updated').textContent = state.mode === 'live' ? 'Updated ' + new Date().toLocaleTimeString() : '';
+  }
+
+  var lastData = null;
+  async function refresh() {
+    try {
+      var results = await Promise.all([api('/v1/stats'), api('/v1/endpoints'), api('/v1/events?limit=25')]);
+      if (state.mode !== 'live') setMode('live');
+      lastData = { stats: results[0], endpoints: results[1].data, events: results[2].data };
+      render(lastData);
+    } catch (e) {
+      if (e.code === 401) {
+        setMode('key', state.key
+          ? 'That API key was rejected. Use the value of <code>HOOKRELAY_API_KEY</code>. With <code>docker compose up</code> it is <code>dev-key</code>.'
+          : 'Enter your API key above to see live data. With <code>docker compose up</code> it is <code>dev-key</code>.');
+        render(lastData || { stats: { endpoints: 0, events: 0, pending: 0, succeeded: 0, failed: 0 }, endpoints: [], events: [] });
+      } else {
+        setMode('sample', 'Showing sample data because no hookrelay server answered. Run <code>docker compose up</code> and open <code>http://localhost:8080/dashboard</code> to see live deliveries.');
+        render(sample());
+      }
+    }
+  }
+
+  /* ---------- Actions ---------- */
+  $('keyform').addEventListener('submit', function (e) {
+    e.preventDefault();
+    state.key = $('apiKey').value.trim();
+    try { sessionStorage.setItem(KEY_STORE, state.key); } catch (err) { /* storage blocked */ }
+    refresh();
+  });
+
+  $('eplist').addEventListener('click', async function (e) {
+    var btn = e.target.closest('[data-del]');
+    if (!btn) return;
+    var id = btn.getAttribute('data-del');
+    if (pendingDelete !== id) {
+      pendingDelete = id;
+      if (lastData) renderEndpoints(lastData.endpoints);
+      setTimeout(function () {
+        if (pendingDelete === id) { pendingDelete = null; if (lastData) renderEndpoints(lastData.endpoints); }
+      }, 3000);
+      return;
+    }
+    pendingDelete = null;
+    try { await api('/v1/endpoints/' + encodeURIComponent(id), { method: 'DELETE' }); } catch (err) { showFormMessage(err.message); }
+    refresh();
+  });
+
+  $('epform').addEventListener('submit', async function (e) {
+    e.preventDefault();
+    var types = $('ep-types').value.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+    var body = { url: $('ep-url').value.trim(), event_types: types };
+    var secret = $('ep-secret').value.trim();
+    if (secret) body.secret = secret;
+    try {
+      var ep = await api('/v1/endpoints', { method: 'POST', body: body });
+      $('secret-value').textContent = ep.secret;
+      $('secret').hidden = false;
+      $('epform').reset();
+      refresh();
+    } catch (err) {
+      $('secret').hidden = true;
+      alertIn('epform', err.message);
+    }
+  });
+
+  $('secret-copy').addEventListener('click', function () {
+    var btn = this, text = $('secret-value').textContent;
+    var done = function (label) { btn.textContent = label; setTimeout(function () { btn.textContent = 'Copy'; }, 1500); };
+    var fallback = function () {
+      var r = document.createRange(); r.selectNodeContents($('secret-value'));
+      var sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+      done('Selected');
+    };
+    try { navigator.clipboard.writeText(text).then(function () { done('Copied'); }, fallback); } catch (err) { fallback(); }
+  });
+
+  function alertIn(formId, message) {
+    var form = $(formId);
+    var hint = form.querySelector('.hint');
+    var original = hint.getAttribute('data-original') || hint.textContent;
+    hint.setAttribute('data-original', original);
+    hint.textContent = message;
+    hint.style.color = 'var(--fail)';
+    setTimeout(function () { hint.textContent = original; hint.style.color = ''; }, 4000);
+  }
+  function showFormMessage(message) { alertIn('evform', message); }
+
+  $('evform').addEventListener('submit', async function (e) {
+    e.preventDefault();
+    var payload;
+    try { payload = JSON.parse($('ev-payload').value); } catch (err) {
+      alertIn('evform', 'The payload is not valid JSON: ' + err.message);
+      return;
+    }
+    try {
+      var ev = await api('/v1/events', { method: 'POST', body: { type: $('ev-type').value.trim(), payload: payload } });
+      var n = ev.deliveries.length;
+      var hint = $('ev-msg');
+      hint.textContent = 'Published ' + ev.id.slice(0, 12) + '… to ' + n + (n === 1 ? ' subscriber.' : ' subscribers.');
+      hint.style.color = 'var(--ok)';
+      setTimeout(function () { hint.textContent = 'Delivered to every subscriber of this type.'; hint.style.color = ''; }, 4000);
+      refresh();
+    } catch (err) {
+      alertIn('evform', err.message);
+    }
+  });
+
+  refresh();
+  setInterval(function () { if (!document.hidden && state.mode === 'live') refresh(); }, 2000);
+})();
+</script>
+</body>
+</html>
