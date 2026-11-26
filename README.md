@@ -11,6 +11,15 @@ It's the kind of system that Stripe, GitHub and Shopify run internally to send w
 
 **[Live landing page](https://martonbarni-a11y.github.io/hookrelay/)** · [Dashboard (sample data)](https://martonbarni-a11y.github.io/hookrelay/dashboard.html)
 
+[![hookrelay landing page: an event travels from your app through hookrelay to four subscriber endpoints](docs/landing.png)](https://martonbarni-a11y.github.io/hookrelay/)
+
+<details>
+<summary>Dashboard screenshot</summary>
+
+![hookrelay dashboard: totals by delivery status, subscribers, a test-event form, and recent events with per-endpoint delivery status](docs/dashboard.png)
+
+</details>
+
 ---
 
 ## Features

@@ -85,6 +85,7 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body {
   margin: 0;
   background: var(--bg);
@@ -494,7 +495,7 @@ label input { width: 100%; }
           '</span><span class="meta">' + esc(deliveryMeta(d)) + '</span></span>';
       }).join('') : '<span class="nodl">No subscribers for this type</span>';
       return '<li class="ev' + (isNew ? ' new' : '') + '"><div><div class="ev-type">' + esc(ev.type) + '</div>' +
-        '<div class="ev-meta">' + esc(ev.id) + ' · ' + esc(ago(ev.created_at)) + '</div></div>' +
+        '<div class="ev-meta">' + esc(ago(ev.created_at)) + ' · ' + esc(ev.id) + '</div></div>' +
         '<div class="dl">' + pills + '</div></li>';
     }).join('');
     evs.forEach(function (ev) { state.seen[ev.id] = true; });
